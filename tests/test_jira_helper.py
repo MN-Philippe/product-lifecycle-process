@@ -194,7 +194,8 @@ class StandardV2Tests(unittest.TestCase):
     def test_legacy_stories_are_informational_until_refined(self):
         old = make_issue(summary="Improve scheduling", created=OLD)
         self.assertEqual("info", codes(old)["summary_format"])
-        self.assertEqual("error", codes(old, refined=True)["summary_format"])
+        # Refined: the full rule set, including the 2026-12-04 Summary rules.
+        self.assertEqual("error", codes(old, refined=True)["as_a_line_format"])
 
     def test_secrets_are_always_errors(self):
         old = make_issue(description="login pw: SuperSecret123", created=OLD)
@@ -231,6 +232,65 @@ class StandardV2Tests(unittest.TestCase):
         with self.assertRaises(KeyError):
             jira_helper.resolve_query("committed_story_bugs", {})
 
+
+DEC = "2026-12-05T10:00:00.000+0000"
+AS_A_LINE = "As a Center Director, I want to see instructor capacity so that I can avoid double booking.\n\n"
+SHORT_SUMMARY = "Warn before an appointment exceeds instructor capacity"
+
+
+class SummaryRulesFromDecemberTests(unittest.TestCase):
+    def story(self, summary=SHORT_SUMMARY, description=AS_A_LINE + GOOD_DESCRIPTION, **fields):
+        return make_issue(summary=summary, description=description, created=DEC, **fields)
+
+    def test_clean_story_has_no_findings(self):
+        self.assertEqual({}, codes(self.story(customfield_10021=3, customfield_11147=[{"value": "GP API"}])))
+
+    def test_as_a_line_missing(self):
+        result = codes(self.story(description=GOOD_DESCRIPTION))
+        self.assertEqual("error", result["as_a_line_format"])
+        self.assertNotIn("summary_format", result)
+
+    def test_summary_still_as_a(self):
+        self.assertEqual("error", codes(self.story(summary=GOOD_SUMMARY))["summary_still_as_a"])
+
+    def test_as_a_line_comma(self):
+        line = "As a Center Director, I want to see capacity, so that I can avoid double booking.\n\n"
+        self.assertEqual("error", codes(self.story(description=line + GOOD_DESCRIPTION))["as_a_line_comma_before_so_that"])
+
+    def test_retired_persona_in_as_a_line(self):
+        line = "As a Center Admin, I want to see capacity so that I can avoid double booking.\n\n"
+        self.assertEqual("error", codes(self.story(description=line + GOOD_DESCRIPTION))["retired_persona"])
+
+    def test_bold_as_a_line_is_read(self):
+        bold = "**" + AS_A_LINE.strip() + "**\n\n"
+        self.assertNotIn("as_a_line_format", codes(self.story(description=bold + GOOD_DESCRIPTION)))
+
+    def test_older_story_keeps_as_a_summary(self):
+        self.assertEqual({}, codes(make_issue(customfield_10021=3, customfield_11147=[{"value": "GP API"}])))
+
+    def test_refined_older_story_gets_new_rules(self):
+        self.assertEqual("error", codes(make_issue(), refined=True)["summary_still_as_a"])
+
+
+class DescriptionLengthTests(unittest.TestCase):
+    def test_story_limit_is_750(self):
+        self.assertNotIn("description_long", codes(make_issue(description=GOOD_DESCRIPTION + "x" * 500)))
+        self.assertEqual("suggestion", codes(make_issue(description=GOOD_DESCRIPTION + "x" * 700))["description_long"])
+
+    def test_open_questions_and_changelog_not_counted(self):
+        tail = "\nOpen questions\n" + "q" * 600 + "\nChangelog\n" + "c" * 600 + "\n"
+        self.assertNotIn("description_long", codes(make_issue(description=GOOD_DESCRIPTION + tail)))
+
+    def test_bug_limit_is_750(self):
+        body = "Observed: error. Expected: cancel. Steps: click. Environment: prod. Impact: high. "
+        bug = make_issue(issue_type="Bug", summary="Cancel fails", description=body + "x" * 700)
+        self.assertEqual("suggestion", codes(bug)["description_long"])
+        short = make_issue(issue_type="Bug", summary="Cancel fails", description=body)
+        self.assertNotIn("description_long", codes(short))
+
+    def test_task_keeps_earlier_limit(self):
+        task = make_issue(issue_type="Task", summary="Old task", description="Objective\nCompletion Criteria\n- Complete " + "x" * 1000)
+        self.assertNotIn("description_long", codes(task))
 
 if __name__ == "__main__":
     unittest.main()

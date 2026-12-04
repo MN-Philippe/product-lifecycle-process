@@ -26,6 +26,8 @@ DEFAULT_QUERY_FILE = ROOT / "jira" / "queries.yaml"
 # Story: https://mathnasium.atlassian.net/wiki/spaces/IPD/pages/2162393089
 # Jira: https://mathnasium.atlassian.net/wiki/spaces/IPD/pages/2162130987
 EFFECTIVE_DATE = date(2026, 10, 1)  # DEFAULT — TBC: standards/story.md#applies-to
+# Story Standard "Summary rules from 2026-12-04": short Summary, As a line first in the description.
+SUMMARY_RULES_DATE = date(2026, 12, 4)
 MAX_STORY_POINTS = 5
 STORY_POINTS_FIELD = "customfield_10021"
 PULL_REQUESTS_FIELD = "customfield_11279"
@@ -88,7 +90,9 @@ CODE_REVIEW_OR_LATER = {
 }
 PLACEHOLDER_FIX_VERSIONS = {"n/a", "freeze"}
 COMMITTED_VERSION = re.compile(r"^(?:[A-Z]{3}-\d{4}(?:-SR\d*)?|HOTFIX)$")
-LONG_DESCRIPTION_CHARS = 2500
+# S22: Stories and Bugs, excluding Open questions and Changelog. Tasks keep the earlier limit.
+LONG_DESCRIPTION_CHARS = 750
+TASK_LONG_DESCRIPTION_CHARS = 2500
 IMPLEMENTATION_DETAIL = re.compile(
     r"(?i)stored procedure|\bclass\b|controller|service method|\bsp_\w+|\.cs\b|\bdto\b"
 )
@@ -230,6 +234,10 @@ _SUMMARY_FORMAT = re.compile(
     r"^(?:\[[^\]]+\]\s*)?As an? (?P<persona>[^,]+?), I want (?P<want>.+?)(?P<comma>,)? so that (?P<outcome>.+?)\.?$",
     re.IGNORECASE,
 )
+_AS_A_LINE = re.compile(
+    r"^As an? (?P<persona>[^,]+?), I want (?P<want>.+?)(?P<comma>,)? so that (?P<outcome>.+?)\.?$",
+    re.IGNORECASE,
+)
 _AC_PATTERN = re.compile(r"(?i)\bAC\s?\d+\b")
 _SECTION_HEADINGS = (
     "context|current behavior|acceptance criteria|constraints|out of scope|open questions|changelog"
@@ -243,6 +251,27 @@ def _section(description: str, name: str) -> str:
         description or "",
     )
     return match.group(1) if match else ""
+
+
+def _first_line(description: str) -> str:
+    """First non-empty line of the description, without markdown emphasis or heading marks."""
+    for line in (description or "").splitlines():
+        text = re.sub(r"^[#>\s]*", "", line).strip().strip("*_").strip()
+        if text:
+            return text
+    return ""
+
+
+def _counted_length(description: str) -> int:
+    """S22 length: the description without its Open questions and Changelog sections."""
+    text = description or ""
+    for name in ("open questions", "changelog"):
+        text = re.sub(
+            rf"(?ims)^\s*{name}\s*:?\s*$.*?(?=^\s*(?:{_SECTION_HEADINGS})\s*:?\s*$|\Z)",
+            "",
+            text,
+        )
+    return len(text.strip())
 
 
 def _split_persona(persona: str) -> tuple[str, str]:
@@ -378,18 +407,32 @@ def audit_issue(
                 "completion_criteria_unclear",
                 "No 'Done when' or completion criteria signal was found. Confirm the item has a testable definition of complete.",
             )
-        if len(description) > LONG_DESCRIPTION_CHARS:
-            add("suggestion", "description_long", f"Description is over about {LONG_DESCRIPTION_CHARS} characters; long Stories average more Bugs of Story. Consider trimming or splitting.")
+        if issue_type == "story" and _counted_length(description) > LONG_DESCRIPTION_CHARS:
+            add("suggestion", "description_long", f"Description is over {LONG_DESCRIPTION_CHARS} characters, excluding Open questions and Changelog (S22).")
+        if issue_type == "task" and len(description) > TASK_LONG_DESCRIPTION_CHARS:
+            add("suggestion", "description_long", f"Description is over about {TASK_LONG_DESCRIPTION_CHARS} characters. Consider trimming or splitting.")
         if IMPLEMENTATION_DETAIL.search(_section(description, "constraints")):
             add("suggestion", "constraints_implementation_detail", "Constraints appear to name implementation details (classes, stored procedures, controllers). Keep them for the PR unless the solution must obey them.")
 
     if issue_type == "story":
-        match = _SUMMARY_FORMAT.match(summary)
-        if not match:
-            add("error", "summary_format", "Summary is not in the 'As a <persona>, I want <behavior> so that <outcome>' format.")
+        new_summary_rules = refined or created is None or created >= SUMMARY_RULES_DATE
+        if new_summary_rules:
+            # S6/S7/S11 from 2026-12-04: the As a line is the description's first line.
+            if _SUMMARY_FORMAT.match(summary):
+                add("error", "summary_still_as_a", "Summary is still an 'As a ...' sentence; keep it to the what and move that sentence to the description's first line.")
+            match = _AS_A_LINE.match(_first_line(description)) if description else None
+            if description and not match:
+                add("error", "as_a_line_format", "The description's first line is not 'As a <persona>, I want <behavior> so that <outcome>.'")
+            label = "The As a line"
         else:
+            match = _SUMMARY_FORMAT.match(summary)
+            if not match:
+                add("error", "summary_format", "Summary is not in the 'As a <persona>, I want <behavior> so that <outcome>' format.")
+            label = "Summary"
+        if match:
             if match.group("comma"):
-                add("error", "summary_comma_before_so_that", "Summary has a comma before 'so that'.")
+                code = "as_a_line_comma_before_so_that" if new_summary_rules else "summary_comma_before_so_that"
+                add("error", code, f"{label} has a comma before 'so that'.")
             prefix, core = _split_persona(match.group("persona"))
             persona_lc = re.sub(r"\s*\(.*?\)", "", match.group("persona")).strip().lower()
             if persona_lc in RETIRED_PERSONAS or any(persona_lc.endswith(" " + name) for name in RETIRED_PERSONAS):
@@ -411,6 +454,8 @@ def audit_issue(
         if not description:
             add("error", "bug_description_empty", "Active Bug has no diagnostic description.")
         else:
+            if _counted_length(description) > LONG_DESCRIPTION_CHARS:
+                add("suggestion", "description_long", f"Description is over {LONG_DESCRIPTION_CHARS} characters, excluding Open questions and Changelog (S22).")
             if not re.search(r"(?i)steps? to reproduce|reproduc|\brepro\b|steps?\b", description):
                 add("warning", "bug_reproduction_missing", "No obvious reproduction steps were found.")
             if not re.search(r"(?i)expected|should", description):
