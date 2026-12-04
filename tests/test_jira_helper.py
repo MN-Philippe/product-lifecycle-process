@@ -314,6 +314,39 @@ class DescriptionLengthTests(unittest.TestCase):
         bold = questions + "**Sources**\n" + "s" * 800 + "\n"
         self.assertNotIn("description_long", codes(make_issue(description=GOOD_DESCRIPTION + bold)))
 
+    def test_bug_b9_headings_and_code(self):
+        body = "## Observed\nThe save fails.\n## Expected\nIt saves.\n## Steps to reproduce / trigger\n1. Save.\n## Environment and affected scope\nProd.\n## Impact\nNotes are lost.\n"
+        tail = "## Open questions\n* [Engineering] Use `OPENJSON`?\n## Evidence\n* `dbo.SaveNote`, lines 12-14.\n"
+        clean = codes(make_issue(issue_type="Bug", summary="Save loses the note", description=body + tail))
+        for code in ("bug_non_template_heading", "bug_code_outside_evidence", "bug_summary_not_just_what", "description_long"):
+            self.assertNotIn(code, clean)
+        extra = body + "## Relevant prior work\nRAD-1.\n**Intended fix**\nLimit it.\n## Changelog\n- 2026-12-04: x.\n"
+        found = jira_helper.audit_issue(make_issue(issue_type="Bug", summary="Save loses the note", description=extra))
+        message = next(f["message"] for f in found if f["code"] == "bug_non_template_heading")
+        self.assertIn("Relevant prior work, Intended fix, Changelog", message)
+        for snippet in ("`JSON_VALUE` returns NULL", "SaveEntireDWPToDb reads it", "Notes.cshtml line 91", "the SqlServer_Log2 insert"):
+            bug = make_issue(issue_type="Bug", summary="Save loses the note", description=body.replace("The save fails.", snippet))
+            self.assertEqual("suggestion", codes(bug)["bug_code_outside_evidence"], snippet)
+        # A template heading with a parenthetical is the same section.
+        dated = body.replace("## Impact", "## Impact (Prod, 2026-12-02)")
+        self.assertNotIn("bug_non_template_heading", codes(make_issue(issue_type="Bug", summary="Save loses the note", description=dated)))
+        # Product names of two words are not code.
+        bug = make_issue(issue_type="Bug", summary="Save loses the note", description=body.replace("Prod.", "Prod; CommerceHub and FranConnect."))
+        self.assertNotIn("bug_code_outside_evidence", codes(bug))
+
+    def test_bug_b10_summary(self):
+        for summary in (
+            "Save loses the note because JSON_VALUE caps it",
+            "Stax: CIT/MIT flags are wrong",
+            "Payment fails (CAN)",
+            "SaveEntireDWPToDb sends two errors",
+            "Notes, goals, and plans are lost",
+            "Save removes duplicates by row Id, so new users are dropped",
+        ):
+            self.assertEqual("suggestion", codes(make_issue(issue_type="Bug", summary=summary))["bug_summary_not_just_what"], summary)
+        for summary in ("DWP save stores a note longer than 4,000 characters as NULL, with no error", "A failed DWP save sends the app two errors"):
+            self.assertNotIn("bug_summary_not_just_what", codes(make_issue(issue_type="Bug", summary=summary)), summary)
+
     def test_markdown_headings_are_sections(self):
         for heading in ("## Open questions", "**Open questions**", "Open questions:"):
             tail = "\n" + heading + "\n" + "q" * 900 + "\n"

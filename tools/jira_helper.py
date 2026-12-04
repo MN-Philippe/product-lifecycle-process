@@ -96,6 +96,20 @@ TASK_LONG_DESCRIPTION_CHARS = 2500
 IMPLEMENTATION_DETAIL = re.compile(
     r"(?i)stored procedure|\bclass\b|controller|service method|\bsp_\w+|\.cs\b|\bdto\b"
 )
+# B9/B10: code detail in a Bug's Observed through Impact or in its Summary: a code span, a file name,
+# a schema-qualified or sp_ name, a line reference, a snake_case name or a CamelCase name of 3+ words.
+CODE_DETAIL = re.compile(
+    r"`[^`\n]+`"
+    r"|\b\w+\.(?:cs|cshtml|sql|js|ts|py|json|config|xml)\b"
+    r"|\bdbo\.\w+|\bsp_\w+"
+    r"|\blines? \d+"
+    r"|\b[A-Za-z]+\d*_\w+"
+    r"|\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*){2,}\b"
+)
+# B10: a Summary that explains, gives a cause or a consequence (", so ..."), or lists scope.
+SUMMARY_MORE_THAN_WHAT = re.compile(
+    r"(?i)\b(?:because|due to|caused by|since|so that|which)\b|,\s+so\b|:\s|\s[-–—]\s|\(|,\s[^,]*,\s"
+)
 
 _SECRET_PATTERNS = [
     re.compile(r"(?i)\b(password|passwd|pwd|pw)\b\s*[:=]\s*([^\s,;]+)"),
@@ -246,6 +260,14 @@ _BUG_SECTION_HEADINGS = (
     "observed|expected|steps to reproduce / trigger|steps to reproduce|steps"
     "|environment and affected scope|environment|impact|open questions|evidence|changelog"
 )
+# B9: the sections of Template - Bug. Changelog is excluded from the S22 count but is not a Bug template section.
+_BUG_TEMPLATE_SECTIONS = {
+    "observed", "expected", "steps to reproduce / trigger", "steps to reproduce", "steps",
+    "environment and affected scope", "environment", "impact", "open questions", "evidence",
+}
+_HEADING_LINE = re.compile(
+    r"(?m)^[ \t]*(?:#{1,6}[ \t]+(?P<md>[^\n]+?)|(?:\*\*|__)(?P<bold>[^*_\n]+?)(?:\*\*|__)[ \t]*:?)[ \t]*$"
+)
 
 
 def _heading(names: str) -> str:
@@ -271,8 +293,8 @@ def _first_line(description: str) -> str:
     return ""
 
 
-def _counted_length(description: str, bug: bool = False) -> int:
-    """S22 length: the description without its Open questions and Changelog sections, and a Bug's Evidence.
+def _counted_text(description: str, bug: bool = False) -> str:
+    """S22 text: the description without its Open questions and Changelog sections, and a Bug's Evidence.
 
     An excluded section ends at the next template heading or any markdown heading, so a non-template
     section after it (for example ``## Relevant prior work`` or ``## Sources``) still counts.
@@ -283,7 +305,22 @@ def _counted_length(description: str, bug: bool = False) -> int:
     stop = rf"{_heading(template)}|^[ \t]*#{{1,6}}[ \t]+\S"
     for name in names:
         text = re.sub(rf"(?ims){_heading(name)}.*?(?={stop}|\Z)", "", text)
-    return len(text.strip())
+    return text.strip()
+
+
+def _counted_length(description: str, bug: bool = False) -> int:
+    return len(_counted_text(description, bug))
+
+
+def _non_template_headings(description: str) -> list[str]:
+    """B9: markdown or bold heading lines that are not Template - Bug sections, in order, without repeats."""
+    found: list[str] = []
+    for match in _HEADING_LINE.finditer(description or ""):
+        name = re.sub(r"[*_]", "", match.group("md") or match.group("bold") or "").strip().rstrip(":").strip()
+        base = re.sub(r"\s*\(.*\)$", "", name).lower()  # "Impact (Prod, 2026-12-02)" is the Impact section
+        if name and base not in _BUG_TEMPLATE_SECTIONS and name not in found:
+            found.append(name)
+    return found
 
 
 def _split_persona(persona: str) -> tuple[str, str]:
@@ -467,7 +504,13 @@ def audit_issue(
             add("error", "bug_description_empty", "Active Bug has no diagnostic description.")
         else:
             if _counted_length(description, bug=True) > LONG_DESCRIPTION_CHARS:
-                add("suggestion", "description_long", f"Description is over {LONG_DESCRIPTION_CHARS} characters, excluding Open questions, Changelog and Evidence (S22).")
+                add("suggestion", "description_long", f"Observed through Impact are over {LONG_DESCRIPTION_CHARS} characters, excluding Open questions, Changelog and Evidence (B9, S22).")
+            extra = _non_template_headings(description)
+            if extra:
+                add("suggestion", "bug_non_template_heading", f"Sections the Bug template doesn't have: {', '.join(extra)} (B9).")
+            code = CODE_DETAIL.findall(_counted_text(description, bug=True))
+            if code:
+                add("suggestion", "bug_code_outside_evidence", f"Code detail outside Evidence and Open questions, e.g. {', '.join(code[:3])} (B9).")
             if not re.search(r"(?i)steps? to reproduce|reproduc|\brepro\b|steps?\b", description):
                 add("warning", "bug_reproduction_missing", "No obvious reproduction steps were found.")
             if not re.search(r"(?i)expected|should", description):
@@ -478,6 +521,8 @@ def audit_issue(
                 add("warning", "bug_environment_missing", "Environment / affected scope is not obvious.")
             if not re.search(r"(?i)impact", description):
                 add("warning", "bug_impact_missing", "Impact is not stated.")
+        if summary and (SUMMARY_MORE_THAN_WHAT.search(summary) or CODE_DETAIL.search(summary)):
+            add("suggestion", "bug_summary_not_just_what", "Summary says more than the what: an explanation, cause, code name or scope list (B10).")
         if (compact.get("confirmed_issue") or "").lower() == "watchlist issue" and fix_versions:
             add("warning", "watchlist_with_fix_version", "Bug is still a Watchlist issue but has a Fix Version. Promote it to Confirmed issue or remove the Fix Version.")
 
