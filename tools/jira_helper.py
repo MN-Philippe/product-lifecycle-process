@@ -274,16 +274,13 @@ def _first_line(description: str) -> str:
 def _counted_length(description: str, bug: bool = False) -> int:
     """S22 length: the description without its Open questions and Changelog sections, and a Bug's Evidence.
 
-    A Bug section ends at the next Bug template heading or any markdown heading, so a non-template
-    section after Evidence (for example ``## Relevant prior work``) still counts.
+    An excluded section ends at the next template heading or any markdown heading, so a non-template
+    section after it (for example ``## Relevant prior work`` or ``## Sources``) still counts.
     """
     text = description or ""
     names = ("open questions", "changelog") + (("evidence",) if bug else ())
-    stop = (
-        rf"{_heading(_BUG_SECTION_HEADINGS)}|^[ \t]*#{{1,6}}[ \t]+\S"
-        if bug
-        else _heading(_SECTION_HEADINGS)
-    )
+    template = _BUG_SECTION_HEADINGS if bug else _SECTION_HEADINGS
+    stop = rf"{_heading(template)}|^[ \t]*#{{1,6}}[ \t]+\S"
     for name in names:
         text = re.sub(rf"(?ims){_heading(name)}.*?(?={stop}|\Z)", "", text)
     return len(text.strip())
