@@ -244,10 +244,15 @@ _SECTION_HEADINGS = (
 )
 
 
+def _heading(names: str) -> str:
+    """A heading line for one of ``names``: plain, markdown (## Name) or bold (**Name**), optional colon."""
+    return rf"^[ \t]*(?:#{{1,6}}[ \t]*)?(?:\*\*|__)?[ \t]*(?:{names})[ \t]*:?[ \t]*(?:\*\*|__)?[ \t]*:?[ \t]*$"
+
+
 def _section(description: str, name: str) -> str:
     """Text of a named description section, up to the next standard heading."""
     match = re.search(
-        rf"(?ims)^\s*{name}\s*:?\s*$(.*?)(?=^\s*(?:{_SECTION_HEADINGS})\s*:?\s*$|\Z)",
+        rf"(?ims){_heading(name)}(.*?)(?={_heading(_SECTION_HEADINGS)}|\Z)",
         description or "",
     )
     return match.group(1) if match else ""
@@ -267,7 +272,7 @@ def _counted_length(description: str) -> int:
     text = description or ""
     for name in ("open questions", "changelog"):
         text = re.sub(
-            rf"(?ims)^\s*{name}\s*:?\s*$.*?(?=^\s*(?:{_SECTION_HEADINGS})\s*:?\s*$|\Z)",
+            rf"(?ims){_heading(name)}.*?(?={_heading(_SECTION_HEADINGS)}|\Z)",
             "",
             text,
         )

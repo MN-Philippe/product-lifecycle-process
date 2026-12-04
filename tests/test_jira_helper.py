@@ -288,6 +288,13 @@ class DescriptionLengthTests(unittest.TestCase):
         short = make_issue(issue_type="Bug", summary="Cancel fails", description=body)
         self.assertNotIn("description_long", codes(short))
 
+    def test_markdown_headings_are_sections(self):
+        for heading in ("## Open questions", "**Open questions**", "Open questions:"):
+            tail = "\n" + heading + "\n" + "q" * 900 + "\n"
+            self.assertNotIn("description_long", codes(make_issue(description=GOOD_DESCRIPTION + tail)), heading)
+        constraints = GOOD_DESCRIPTION + "\n## Constraints\nUse the sp_GetCapacity stored procedure.\n"
+        self.assertEqual("suggestion", codes(make_issue(description=constraints))["constraints_implementation_detail"])
+
     def test_task_keeps_earlier_limit(self):
         task = make_issue(issue_type="Task", summary="Old task", description="Objective\nCompletion Criteria\n- Complete " + "x" * 1000)
         self.assertNotIn("description_long", codes(task))
