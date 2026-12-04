@@ -90,7 +90,7 @@ CODE_REVIEW_OR_LATER = {
 }
 PLACEHOLDER_FIX_VERSIONS = {"n/a", "freeze"}
 COMMITTED_VERSION = re.compile(r"^(?:[A-Z]{3}-\d{4}(?:-SR\d*)?|HOTFIX)$")
-# S22: Stories and Bugs, excluding Open questions and Changelog. Tasks keep the earlier limit.
+# S22: Stories and Bugs, excluding Open questions and Changelog (and a Bug's Evidence). Tasks keep the earlier limit.
 LONG_DESCRIPTION_CHARS = 750
 TASK_LONG_DESCRIPTION_CHARS = 2500
 IMPLEMENTATION_DETAIL = re.compile(
@@ -242,6 +242,10 @@ _AC_PATTERN = re.compile(r"(?i)\bAC\s?\d+\b")
 _SECTION_HEADINGS = (
     "context|current behavior|acceptance criteria|constraints|out of scope|open questions|changelog"
 )
+_BUG_SECTION_HEADINGS = (
+    "observed|expected|steps to reproduce / trigger|steps to reproduce|steps"
+    "|environment and affected scope|environment|impact|open questions|evidence|changelog"
+)
 
 
 def _heading(names: str) -> str:
@@ -267,15 +271,21 @@ def _first_line(description: str) -> str:
     return ""
 
 
-def _counted_length(description: str) -> int:
-    """S22 length: the description without its Open questions and Changelog sections."""
+def _counted_length(description: str, bug: bool = False) -> int:
+    """S22 length: the description without its Open questions and Changelog sections, and a Bug's Evidence.
+
+    A Bug section ends at the next Bug template heading or any markdown heading, so a non-template
+    section after Evidence (for example ``## Relevant prior work``) still counts.
+    """
     text = description or ""
-    for name in ("open questions", "changelog"):
-        text = re.sub(
-            rf"(?ims){_heading(name)}.*?(?={_heading(_SECTION_HEADINGS)}|\Z)",
-            "",
-            text,
-        )
+    names = ("open questions", "changelog") + (("evidence",) if bug else ())
+    stop = (
+        rf"{_heading(_BUG_SECTION_HEADINGS)}|^[ \t]*#{{1,6}}[ \t]+\S"
+        if bug
+        else _heading(_SECTION_HEADINGS)
+    )
+    for name in names:
+        text = re.sub(rf"(?ims){_heading(name)}.*?(?={stop}|\Z)", "", text)
     return len(text.strip())
 
 
@@ -459,8 +469,8 @@ def audit_issue(
         if not description:
             add("error", "bug_description_empty", "Active Bug has no diagnostic description.")
         else:
-            if _counted_length(description) > LONG_DESCRIPTION_CHARS:
-                add("suggestion", "description_long", f"Description is over {LONG_DESCRIPTION_CHARS} characters, excluding Open questions and Changelog (S22).")
+            if _counted_length(description, bug=True) > LONG_DESCRIPTION_CHARS:
+                add("suggestion", "description_long", f"Description is over {LONG_DESCRIPTION_CHARS} characters, excluding Open questions, Changelog and Evidence (S22).")
             if not re.search(r"(?i)steps? to reproduce|reproduc|\brepro\b|steps?\b", description):
                 add("warning", "bug_reproduction_missing", "No obvious reproduction steps were found.")
             if not re.search(r"(?i)expected|should", description):

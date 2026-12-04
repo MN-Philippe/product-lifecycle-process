@@ -288,6 +288,22 @@ class DescriptionLengthTests(unittest.TestCase):
         short = make_issue(issue_type="Bug", summary="Cancel fails", description=body)
         self.assertNotIn("description_long", codes(short))
 
+    def test_bug_evidence_not_counted(self):
+        body = "## Observed\nerror\n## Expected\ncancel\n## Steps to reproduce / trigger\n1. click\n## Environment and affected scope\nprod\n## Impact\nhigh\n"
+        evidence = "## Evidence\n" + "e" * 900 + "\n"
+        bug = make_issue(issue_type="Bug", summary="Cancel fails", description=body + evidence)
+        self.assertNotIn("description_long", codes(bug))
+        questions = "## Open questions\n" + "q" * 900 + "\n"
+        bug = make_issue(issue_type="Bug", summary="Cancel fails", description=body + questions + evidence)
+        self.assertNotIn("description_long", codes(bug))
+        # A non-template section after Evidence still counts.
+        extra = evidence + "## Relevant prior work\n" + "r" * 800 + "\n"
+        bug = make_issue(issue_type="Bug", summary="Cancel fails", description=body + extra)
+        self.assertEqual("suggestion", codes(bug)["description_long"])
+        # A Story's Evidence heading is not excluded.
+        story = make_issue(description=GOOD_DESCRIPTION + "\n" + evidence)
+        self.assertEqual("suggestion", codes(story)["description_long"])
+
     def test_markdown_headings_are_sections(self):
         for heading in ("## Open questions", "**Open questions**", "Open questions:"):
             tail = "\n" + heading + "\n" + "q" * 900 + "\n"
